@@ -1,0 +1,124 @@
+// ============================================================
+// 棚卸しアプリ - バックエンド
+// ============================================================
+
+const INV_SHEET_ID = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
+const MASTER_SHEET = '商品マスター';
+const RESULT_SHEET = '棚卸し結果';
+
+function doGet() {
+  return HtmlService.createHtmlOutputFromFile('index')
+    .setTitle('棚卸しアプリ')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// ------------------------------------------------------------
+// 商品マスターを取得
+// ------------------------------------------------------------
+function getProducts() {
+  try {
+    const ss    = SpreadsheetApp.openById(INV_SHEET_ID);
+    const sheet = ss.getSheetByName(MASTER_SHEET);
+    if (!sheet) return { ok: false, message: '商品マスターシートが見つかりません' };
+
+    const rows = sheet.getDataRange().getValues();
+    if (rows.length < 2) return { ok: true, products: [] };
+
+    // 列: ID, 商品名, カテゴリ, 単位, バーコード（任意）
+    const products = rows.slice(1)
+      .filter(r => r[1])
+      .map(r => ({
+        id:       String(r[0] || ''),
+        name:     String(r[1] || ''),
+        category: String(r[2] || 'その他'),
+        unit:     String(r[3] || '個'),
+        barcode:  String(r[4] || ''),
+      }));
+
+    return { ok: true, products };
+  } catch(e) {
+    return { ok: false, message: e.message };
+  }
+}
+
+// ------------------------------------------------------------
+// 棚卸し結果を保存
+// ------------------------------------------------------------
+function saveInventory(payload) {
+  try {
+    const ss    = SpreadsheetApp.openById(INV_SHEET_ID);
+    let sheet   = ss.getSheetByName(RESULT_SHEET);
+    if (!sheet) {
+      sheet = ss.insertSheet(RESULT_SHEET);
+      sheet.appendRow(['日時', '商品ID', '商品名', 'カテゴリ', '数量', '単位', 'メモ', '実施者']);
+    }
+
+    const now  = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
+    const date = payload.date || Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+
+    payload.items.forEach(item => {
+      sheet.appendRow([
+        now,
+        item.id,
+        item.name,
+        item.category,
+        item.count,
+        item.unit,
+        item.memo || '',
+        payload.operator || '',
+      ]);
+    });
+
+    // 月次棚卸しサマリーシートも更新
+    _updateMonthlySummary(ss, date, payload.items);
+
+    return { ok: true, count: payload.items.length, date };
+  } catch(e) {
+    return { ok: false, message: e.message };
+  }
+}
+
+// ------------------------------------------------------------
+// 月次サマリーシートを更新（当月の棚卸し結果を上書き）
+// ------------------------------------------------------------
+function _updateMonthlySummary(ss, date, items) {
+  const month    = date.substring(0, 7);
+  const sheetName = `棚卸し_${month}`;
+  let sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  } else {
+    sheet.clearContents();
+  }
+
+  sheet.appendRow(['商品名', 'カテゴリ', '数量', '単位', 'メモ']);
+  sheet.getRange(1, 1, 1, 5)
+    .setFontWeight('bold')
+    .setBackground('#2c7be5')
+    .setFontColor('#ffffff');
+
+  items.forEach(item => {
+    sheet.appendRow([item.name, item.category, item.count, item.unit, item.memo || '']);
+  });
+
+  sheet.setColumnWidth(1, 200);
+  sheet.setFrozenRows(1);
+}
+
+// ------------------------------------------------------------
+// 商品マスターの初期セットアップ（初回のみ実行）
+// ------------------------------------------------------------
+function setupMasterSheet() {
+  const ss    = SpreadsheetApp.openById(INV_SHEET_ID);
+  let sheet   = ss.getSheetByName(MASTER_SHEET);
+  if (sheet) return 'すでに存在します';
+
+  sheet = ss.insertSheet(MASTER_SHEET);
+  sheet.appendRow(['商品ID', '商品名', 'カテゴリ', '単位', 'バーコード（任意）']);
+  sheet.getRange(1, 1, 1, 5)
+    .setFontWeight('bold')
+    .setBackground('#2c7be5')
+    .setFontColor('#ffffff');
+  sheet.setColumnWidth(2, 200);
+  return '作成しました';
+}
