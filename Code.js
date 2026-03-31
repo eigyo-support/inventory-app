@@ -6,6 +6,9 @@ const INV_SHEET_ID = PropertiesService.getScriptProperties().getProperty('SHEET_
 const MASTER_SHEET = '商品マスター';
 const RESULT_SHEET = '棚卸し結果';
 
+// 商品マスター列定義
+// A:商品ID, B:商品名, C:カテゴリ, D:サブカテゴリ, E:価格, F:単位, G:バーコード
+
 function doGet(e) {
   if (e && e.parameter && e.parameter.action === 'register-key') {
     const props = PropertiesService.getScriptProperties();
@@ -44,15 +47,17 @@ function getProducts() {
     const rows = sheet.getDataRange().getValues();
     if (rows.length < 2) return { ok: true, products: [] };
 
-    // 列: ID, 商品名, カテゴリ, 単位, バーコード（任意）
+    // 列: ID, 商品名, カテゴリ, サブカテゴリ, 価格, 単位, バーコード
     const products = rows.slice(1)
       .filter(r => r[1])
       .map(r => ({
-        id:       String(r[0] || ''),
-        name:     String(r[1] || ''),
-        category: String(r[2] || 'その他'),
-        unit:     String(r[3] || '個'),
-        barcode:  String(r[4] || ''),
+        id:          String(r[0] || ''),
+        name:        String(r[1] || ''),
+        category:    String(r[2] || 'その他'),
+        subcategory: String(r[3] || ''),
+        price:       Number(r[4]) || 0,
+        unit:        String(r[5] || '個'),
+        barcode:     String(r[6] || ''),
       }));
 
     return { ok: true, products };
@@ -70,7 +75,7 @@ function saveInventory(payload) {
     let sheet   = ss.getSheetByName(RESULT_SHEET);
     if (!sheet) {
       sheet = ss.insertSheet(RESULT_SHEET);
-      sheet.appendRow(['日時', '商品ID', '商品名', 'カテゴリ', '数量', '単位', 'メモ', '実施者']);
+      sheet.appendRow(['日時', '商品ID', '商品名', 'カテゴリ', 'サブカテゴリ', '数量', '単位', '単価', '在庫金額', 'メモ', '実施者']);
     }
 
     const now  = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
@@ -82,8 +87,11 @@ function saveInventory(payload) {
         item.id,
         item.name,
         item.category,
+        item.subcategory || '',
         item.count,
         item.unit,
+        item.price || 0,
+        (item.count || 0) * (item.price || 0),
         item.memo || '',
         payload.operator || '',
       ]);
@@ -111,17 +119,22 @@ function _updateMonthlySummary(ss, date, items) {
     sheet.clearContents();
   }
 
-  sheet.appendRow(['商品名', 'カテゴリ', '数量', '単位', 'メモ']);
-  sheet.getRange(1, 1, 1, 5)
+  sheet.appendRow(['商品名', 'カテゴリ', 'サブカテゴリ', '数量', '単位', '単価', '在庫金額', 'メモ']);
+  sheet.getRange(1, 1, 1, 8)
     .setFontWeight('bold')
     .setBackground('#2c7be5')
     .setFontColor('#ffffff');
 
   items.forEach(item => {
-    sheet.appendRow([item.name, item.category, item.count, item.unit, item.memo || '']);
+    sheet.appendRow([
+      item.name, item.category, item.subcategory || '',
+      item.count, item.unit,
+      item.price || 0, (item.count || 0) * (item.price || 0),
+      item.memo || ''
+    ]);
   });
 
-  sheet.setColumnWidth(1, 200);
+  sheet.setColumnWidth(1, 300);
   sheet.setFrozenRows(1);
 }
 
@@ -134,13 +147,67 @@ function setupMasterSheet() {
   if (sheet) return 'すでに存在します';
 
   sheet = ss.insertSheet(MASTER_SHEET);
-  sheet.appendRow(['商品ID', '商品名', 'カテゴリ', '単位', 'バーコード（任意）']);
-  sheet.getRange(1, 1, 1, 5)
+  sheet.appendRow(['商品ID', '商品名', 'カテゴリ', 'サブカテゴリ', '価格', '単位', 'バーコード']);
+  sheet.getRange(1, 1, 1, 7)
     .setFontWeight('bold')
     .setBackground('#2c7be5')
     .setFontColor('#ffffff');
   sheet.setColumnWidth(2, 200);
   return '作成しました';
+}
+
+// ------------------------------------------------------------
+// CSVから商品マスターを一括インポート（フロントから呼ばれる）
+// ------------------------------------------------------------
+function importProductsCsv(csvData) {
+  try {
+    const ss    = SpreadsheetApp.openById(INV_SHEET_ID);
+    let sheet   = ss.getSheetByName(MASTER_SHEET);
+    if (!sheet) {
+      sheet = ss.insertSheet(MASTER_SHEET);
+      sheet.appendRow(['商品ID', '商品名', 'カテゴリ', 'サブカテゴリ', '価格', '単位', 'バーコード']);
+      sheet.getRange(1, 1, 1, 7)
+        .setFontWeight('bold')
+        .setBackground('#2c7be5')
+        .setFontColor('#ffffff');
+      sheet.setFrozenRows(1);
+    }
+
+    const rows = Utilities.parseCsv(csvData);
+    if (rows.length < 2) return { ok: false, message: 'CSVにデータがありません' };
+
+    // 既存データをクリア（ヘッダー行は残す）
+    const lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).clearContent();
+    }
+
+    // CSV列マッピング: 商品ID(0), 商品名(1), カテゴリ名(2), サブカテゴリ名(3), 価格(4), 発注用単位名(5)
+    const importRows = [];
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r[0] || !r[1]) continue; // 空行スキップ
+      importRows.push([
+        r[0],                    // 商品ID
+        r[1],                    // 商品名
+        r[2] || 'その他',        // カテゴリ
+        r[3] || '',              // サブカテゴリ
+        Number(r[4]) || 0,       // 価格
+        r[5] || '個',            // 単位
+        '',                      // バーコード（将来用）
+      ]);
+    }
+
+    if (importRows.length === 0) return { ok: false, message: '有効な商品データがありません' };
+
+    sheet.getRange(2, 1, importRows.length, 7).setValues(importRows);
+    sheet.setColumnWidth(2, 300);
+    sheet.setFrozenRows(1);
+
+    return { ok: true, count: importRows.length };
+  } catch(e) {
+    return { ok: false, message: e.message };
+  }
 }
 
 // ------------------------------------------------------------
@@ -156,9 +223,9 @@ function setupSpreadsheet() {
   // 商品マスターシート
   const master = ss.getActiveSheet();
   master.setName('商品マスター');
-  master.appendRow(['商品ID', '商品名', 'カテゴリ', '単位', 'バーコード（任意）']);
-  master.getRange(1, 1, 1, 5).setFontWeight('bold').setBackground('#2c7be5').setFontColor('#fff');
-  master.setColumnWidth(2, 200);
+  master.appendRow(['商品ID', '商品名', 'カテゴリ', 'サブカテゴリ', '価格', '単位', 'バーコード']);
+  master.getRange(1, 1, 1, 7).setFontWeight('bold').setBackground('#2c7be5').setFontColor('#fff');
+  master.setColumnWidth(2, 300);
   master.setFrozenRows(1);
   // 棚卸し結果シート
   const invResult = ss.insertSheet('棚卸し結果');

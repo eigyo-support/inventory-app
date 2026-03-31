@@ -46,14 +46,16 @@
     background: white;
     padding: 10px 12px;
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     border-bottom: 1px solid #eee;
     position: sticky;
     top: 52px;
     z-index: 99;
   }
-  .toolbar input, .toolbar select {
+  .toolbar input[type="search"], .toolbar select {
     flex: 1;
+    min-width: 0;
     padding: 9px 12px;
     border: 1px solid #dde2ee;
     border-radius: 8px;
@@ -61,6 +63,32 @@
     outline: none;
   }
   .toolbar input:focus, .toolbar select:focus { border-color: #2c7be5; }
+  .toolbar .filter-row { display: flex; gap: 8px; width: 100%; }
+
+  /* CSVインポートボタン */
+  .btn-import {
+    background: #6c5ce7;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: bold;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-import:active { background: #5a4bd1; }
+
+  /* 在庫金額バー */
+  .total-bar {
+    background: #fff3cd;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: bold;
+    color: #856404;
+    text-align: center;
+    border-bottom: 1px solid #eee;
+  }
 
   #productList { padding: 8px 12px 100px; }
 
@@ -267,14 +295,25 @@
   <div class="header">
     <h1>📦 棚卸しアプリ</h1>
     <button class="btn-scan-header" onclick="openScanner()">📷 スキャン</button>
+    <button class="btn-import" onclick="document.getElementById('csvFileInput').click()">📥 CSV取込</button>
+    <input type="file" id="csvFileInput" accept=".csv,*/*" style="display:none" onchange="handleCsvImport(this)">
     <span class="count-badge" id="countedBadge">0 / 0件</span>
   </div>
 
   <div class="toolbar">
-    <input type="search" id="searchInput" placeholder="🔍 商品名で検索…" oninput="filterProducts()">
-    <select id="categoryFilter" onchange="filterProducts()">
-      <option value="">すべて</option>
-    </select>
+    <input type="search" id="searchInput" placeholder="🔍 商品名・IDで検索…" oninput="filterProducts()">
+    <div class="filter-row">
+      <select id="categoryFilter" onchange="onCategoryChange()">
+        <option value="">カテゴリ：すべて</option>
+      </select>
+      <select id="subcategoryFilter" onchange="filterProducts()">
+        <option value="">サブカテゴリ：すべて</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="total-bar" id="totalBar" style="display:none">
+    在庫金額合計: <span id="totalAmount">¥0</span>
   </div>
 
   <div id="productList"></div>
@@ -332,16 +371,81 @@
       if (p.barcode) barcodeMap[p.barcode] = p.id;
     });
 
-    // カテゴリフィルター
+    buildCategoryFilters();
+    renderProducts(allProducts);
+  }
+
+  function buildCategoryFilters() {
+    const catSel = document.getElementById('categoryFilter');
+    catSel.innerHTML = '<option value="">カテゴリ：すべて</option>';
     const cats = [...new Set(allProducts.map(p => p.category))].sort();
-    const sel = document.getElementById('categoryFilter');
     cats.forEach(c => {
       const opt = document.createElement('option');
       opt.value = c; opt.textContent = c;
-      sel.appendChild(opt);
+      catSel.appendChild(opt);
     });
+    updateSubcategoryFilter();
+  }
 
-    renderProducts(allProducts);
+  function onCategoryChange() {
+    updateSubcategoryFilter();
+    filterProducts();
+  }
+
+  function updateSubcategoryFilter() {
+    const cat = document.getElementById('categoryFilter').value;
+    const subSel = document.getElementById('subcategoryFilter');
+    subSel.innerHTML = '<option value="">サブカテゴリ：すべて</option>';
+
+    const filtered = cat ? allProducts.filter(p => p.category === cat) : allProducts;
+    const subs = [...new Set(filtered.map(p => p.subcategory).filter(s => s))].sort();
+    subs.forEach(s => {
+      const opt = document.createElement('option');
+      opt.value = s; opt.textContent = s;
+      subSel.appendChild(opt);
+    });
+  }
+
+  // CSVインポート
+  function handleCsvImport(input) {
+    const file = input.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const csvData = e.target.result;
+      if (!confirm(`「${file.name}」を商品マスターに取り込みます。\n既存の商品マスターは上書きされます。よろしいですか？`)) {
+        input.value = '';
+        return;
+      }
+
+      document.getElementById('loadingScreen').style.display = 'flex';
+      document.getElementById('loadingScreen').innerHTML =
+        '<div class="spinner-lg"></div><p style="color:#888">商品マスターを更新中…</p>';
+      document.getElementById('mainApp').style.display = 'none';
+
+      google.script.run
+        .withSuccessHandler(res => {
+          input.value = '';
+          if (res.ok) {
+            alert(`${res.count}件の商品を取り込みました`);
+            // 再読み込み
+            google.script.run.withSuccessHandler(initApp).getProducts();
+          } else {
+            alert('エラー: ' + res.message);
+            document.getElementById('loadingScreen').style.display = 'none';
+            document.getElementById('mainApp').style.display = 'block';
+          }
+        })
+        .withFailureHandler(err => {
+          input.value = '';
+          alert('エラー: ' + err.message);
+          document.getElementById('loadingScreen').style.display = 'none';
+          document.getElementById('mainApp').style.display = 'block';
+        })
+        .importProductsCsv(csvData);
+    };
+    reader.readAsText(file, 'UTF-8');
   }
 
   // ==============================
@@ -429,21 +533,24 @@
       return;
     }
 
+    // サブカテゴリでグループ化（カテゴリ > サブカテゴリ）
     const byCat = {};
     products.forEach(p => {
-      if (!byCat[p.category]) byCat[p.category] = [];
-      byCat[p.category].push(p);
+      const key = p.subcategory ? `${p.category} ＞ ${p.subcategory}` : p.category;
+      if (!byCat[key]) byCat[key] = [];
+      byCat[key].push(p);
     });
 
     let html = '';
     Object.keys(byCat).sort().forEach(cat => {
-      html += `<div class="category-header">${cat}</div>`;
+      html += `<div class="category-header">${cat}（${byCat[cat].length}件）</div>`;
       byCat[cat].forEach(p => {
         const cnt = counts[p.id] || 0;
+        const priceInfo = p.price ? `¥${p.price.toLocaleString()}` : '';
         html += `
           <div class="product-item ${cnt > 0 ? 'counted' : ''}" id="item_${p.id}">
             <div class="name">${p.name}
-              <small>${p.barcode ? '🔖 ' + p.barcode : '─ バーコード未登録'}</small>
+              <small>${p.id} ${priceInfo}${p.barcode ? ' 🔖' + p.barcode : ''}</small>
             </div>
             <div class="counter">
               <button onclick="change('${p.id}', -1)">－</button>
@@ -487,15 +594,31 @@
     const total   = allProducts.length;
     const counted = allProducts.filter(p => (counts[p.id] || 0) > 0).length;
     document.getElementById('countedBadge').textContent = `${counted} / ${total}件`;
+
+    // 在庫金額合計を更新
+    let totalAmount = 0;
+    allProducts.forEach(p => {
+      totalAmount += (counts[p.id] || 0) * (p.price || 0);
+    });
+
+    const totalBar = document.getElementById('totalBar');
+    if (counted > 0) {
+      totalBar.style.display = 'block';
+      document.getElementById('totalAmount').textContent = `¥${totalAmount.toLocaleString()}`;
+    } else {
+      totalBar.style.display = 'none';
+    }
   }
 
   function filterProducts() {
-    const q   = document.getElementById('searchInput').value.toLowerCase();
-    const cat = document.getElementById('categoryFilter').value;
+    const q    = document.getElementById('searchInput').value.toLowerCase();
+    const cat  = document.getElementById('categoryFilter').value;
+    const sub  = document.getElementById('subcategoryFilter').value;
     const filtered = allProducts.filter(p => {
-      const matchQ   = !q   || p.name.toLowerCase().includes(q) || p.barcode.includes(q);
+      const matchQ   = !q   || p.name.toLowerCase().includes(q) || p.id.includes(q) || p.barcode.includes(q);
       const matchCat = !cat || p.category === cat;
-      return matchQ && matchCat;
+      const matchSub = !sub || p.subcategory === sub;
+      return matchQ && matchCat && matchSub;
     });
     renderProducts(filtered);
   }
@@ -506,7 +629,7 @@
   function saveInventory() {
     const items = allProducts
       .filter(p => (counts[p.id] || 0) > 0)
-      .map(p => ({ id: p.id, name: p.name, category: p.category, count: counts[p.id], unit: p.unit }));
+      .map(p => ({ id: p.id, name: p.name, category: p.category, subcategory: p.subcategory, count: counts[p.id], unit: p.unit, price: p.price }));
 
     if (items.length === 0) { alert('数量が入力されていません'); return; }
 
