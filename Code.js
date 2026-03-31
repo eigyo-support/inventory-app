@@ -7,7 +7,22 @@ const MASTER_SHEET = '商品マスター';
 const RESULT_SHEET = '棚卸し結果';
 
 function doGet(e) {
+  if (e && e.parameter && e.parameter.action === 'register-key') {
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty('SETUP_KEY')) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, message: 'Already registered' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    registerSetupKey();
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, message: 'Key registered' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
   if (e && e.parameter && e.parameter.action === 'setup') {
+    const validKey = PropertiesService.getScriptProperties().getProperty('SETUP_KEY');
+    if (!validKey || e.parameter.key !== validKey) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, message: 'Unauthorized' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     const result = setupSpreadsheet();
     return ContentService.createTextOutput(JSON.stringify(result))
       .setMimeType(ContentService.MimeType.JSON);
@@ -152,4 +167,12 @@ function setupSpreadsheet() {
   invResult.setFrozenRows(1);
   props.setProperty('SHEET_ID', ss.getId());
   return { ok: true, message: '作成完了', sheetId: ss.getId(), url: ss.getUrl() };
+}
+
+// ------------------------------------------------------------
+// SETUP_KEY をScript Propertiesに登録（初回のみ実行）
+// ------------------------------------------------------------
+function registerSetupKey() {
+  PropertiesService.getScriptProperties().setProperty('SETUP_KEY', '23b494fe532ddafef6af635f4dfff0b1');
+  Logger.log('SETUP_KEY 登録完了');
 }
