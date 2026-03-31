@@ -6,7 +6,12 @@ const INV_SHEET_ID = PropertiesService.getScriptProperties().getProperty('SHEET_
 const MASTER_SHEET = '商品マスター';
 const RESULT_SHEET = '棚卸し結果';
 
-function doGet() {
+function doGet(e) {
+  if (e && e.parameter && e.parameter.action === 'setup') {
+    const result = setupSpreadsheet();
+    return ContentService.createTextOutput(JSON.stringify(result))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
   return HtmlService.createHtmlOutputFromFile('index')
     .setTitle('棚卸しアプリ')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
@@ -121,4 +126,30 @@ function setupMasterSheet() {
     .setFontColor('#ffffff');
   sheet.setColumnWidth(2, 200);
   return '作成しました';
+}
+
+// ------------------------------------------------------------
+// 初期セットアップ：スプレッドシート作成 & SHEET_ID保存
+// GASエディタから1回だけ手動実行してください
+// ------------------------------------------------------------
+function setupSpreadsheet() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('SHEET_ID')) {
+    return { ok: true, message: 'すでに設定済み', sheetId: props.getProperty('SHEET_ID') };
+  }
+  const ss = SpreadsheetApp.create('リパレット棚卸し');
+  // 商品マスターシート
+  const master = ss.getActiveSheet();
+  master.setName('商品マスター');
+  master.appendRow(['商品ID', '商品名', 'カテゴリ', '単位', 'バーコード（任意）']);
+  master.getRange(1, 1, 1, 5).setFontWeight('bold').setBackground('#2c7be5').setFontColor('#fff');
+  master.setColumnWidth(2, 200);
+  master.setFrozenRows(1);
+  // 棚卸し結果シート
+  const invResult = ss.insertSheet('棚卸し結果');
+  invResult.appendRow(['日時', '商品ID', '商品名', 'カテゴリ', '数量', '単位', 'メモ', '実施者']);
+  invResult.getRange(1, 1, 1, 8).setFontWeight('bold').setBackground('#2c7be5').setFontColor('#fff');
+  invResult.setFrozenRows(1);
+  props.setProperty('SHEET_ID', ss.getId());
+  return { ok: true, message: '作成完了', sheetId: ss.getId(), url: ss.getUrl() };
 }
