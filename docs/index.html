@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>棚卸しアプリ</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, 'Helvetica Neue', Arial, sans-serif; background: #f5f6fa; color: #333; }
+
+  .header {
+    background: #2c7be5;
+    color: white;
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    box-shadow: 0 2px 8px rgba(0,0,0,.15);
+  }
+  .header h1 { font-size: 17px; flex: 1; }
+  .header .count-badge {
+    background: rgba(255,255,255,.25);
+    border-radius: 12px;
+    padding: 3px 10px;
+    font-size: 13px;
+  }
+
+  .toolbar {
+    background: white;
+    padding: 10px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-bottom: 1px solid #eee;
+    position: sticky;
+    top: 52px;
+    z-index: 99;
+  }
+  .toolbar input[type="search"], .toolbar select {
+    flex: 1;
+    min-width: 0;
+    padding: 9px 12px;
+    border: 1px solid #dde2ee;
+    border-radius: 8px;
+    font-size: 14px;
+    outline: none;
+  }
+  .toolbar input:focus, .toolbar select:focus { border-color: #2c7be5; }
+  .toolbar .filter-row { display: flex; gap: 8px; width: 100%; }
+
+  .btn-scan-main {
+    width: 100%;
+    background: #28a745;
+    color: white;
+    border: none;
+    border-radius: 10px;
+    padding: 14px;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .btn-scan-main:active { background: #218838; }
+
+  .total-bar {
+    background: #fff3cd;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: bold;
+    color: #856404;
+    text-align: center;
+    border-bottom: 1px solid #eee;
+  }
+
+  #productList { padding: 8px 12px 100px; }
+
+  .category-header {
+    font-size: 12px;
+    font-weight: bold;
+    color: #2c7be5;
+    padding: 10px 4px 4px;
+    text-transform: uppercase;
+    letter-spacing: .5px;
+    border-bottom: 2px solid #e8eef8;
+    margin-bottom: 4px;
+  }
+
+  .product-item {
+    background: white;
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.06);
+    transition: border-left .2s, background .2s;
+  }
+  .product-item.counted { border-left: 3px solid #28a745; }
+  .product-item.flash { background: #e8f8f0; border-left: 3px solid #28a745; }
+  .product-item .name { flex: 1; font-size: 14px; font-weight: 500; }
+  .product-item .name small { display: block; color: #aaa; font-size: 11px; font-weight: normal; }
+
+  .counter { display: flex; align-items: center; gap: 6px; }
+  .counter button {
+    width: 40px; height: 40px;
+    border-radius: 8px;
+    border: 1px solid #dde2ee;
+    background: #f8f9fc;
+    font-size: 18px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .counter button:active { background: #e0e8ff; }
+  .counter .num {
+    width: 44px;
+    text-align: center;
+    font-size: 18px;
+    font-weight: bold;
+    border: 1px solid #dde2ee;
+    border-radius: 8px;
+    padding: 4px;
+    outline: none;
+  }
+  .counter .num:focus { border-color: #2c7be5; }
+  .unit-label { font-size: 12px; color: #aaa; width: 20px; }
+
+  /* スキャンモーダル */
+  #scanModal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,.92);
+    z-index: 200;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding-top: 16px;
+  }
+  #scanModal.open { display: flex; }
+
+  .scan-header {
+    color: white;
+    font-size: 16px;
+    font-weight: bold;
+    margin-bottom: 12px;
+    text-align: center;
+  }
+  .scan-header small { display: block; font-size: 12px; opacity: .7; margin-top: 4px; }
+
+  #reader {
+    width: min(360px, 92vw);
+    border-radius: 16px;
+    overflow: hidden;
+    background: #000;
+  }
+
+  .scan-result-toast {
+    margin-top: 12px;
+    background: white;
+    border-radius: 12px;
+    padding: 14px 20px;
+    width: min(360px, 92vw);
+    text-align: center;
+    font-size: 15px;
+    min-height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: background .3s;
+  }
+  .scan-result-toast.ok  { background: #e8f8f0; color: #155724; font-weight: bold; }
+  .scan-result-toast.err { background: #fff3cd; color: #856404; }
+
+  .scan-bottom {
+    display: flex;
+    gap: 12px;
+    margin-top: 12px;
+    align-items: center;
+  }
+  .scan-count-badge {
+    background: #28a745;
+    color: white;
+    border-radius: 20px;
+    padding: 8px 18px;
+    font-size: 15px;
+    font-weight: bold;
+  }
+  .btn-close-scan {
+    background: white;
+    border: none;
+    border-radius: 12px;
+    padding: 12px 32px;
+    font-size: 15px;
+    font-weight: bold;
+    cursor: pointer;
+    color: #333;
+  }
+
+  /* 保存バー */
+  .save-bar {
+    position: fixed;
+    bottom: 0; left: 0; right: 0;
+    background: white;
+    padding: 12px 16px;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    box-shadow: 0 -2px 12px rgba(0,0,0,.1);
+    display: flex;
+    gap: 8px;
+    z-index: 100;
+  }
+  .save-bar input {
+    flex: 1;
+    padding: 12px 14px;
+    border: 1px solid #dde2ee;
+    border-radius: 10px;
+    font-size: 16px;
+    outline: none;
+  }
+  .save-bar input:focus { border-color: #2c7be5; }
+  .btn-save {
+    background: #28a745;
+    color: white;
+    border: none;
+    border-radius: 10px;
+    padding: 12px 20px;
+    font-size: 15px;
+    font-weight: bold;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-save:disabled { background: #a0c8a8; cursor: not-allowed; }
+
+  /* ローディング */
+  #loadingScreen {
+    position: fixed; inset: 0;
+    background: #f5f6fa;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 16px;
+  }
+  .spinner-lg {
+    width: 40px; height: 40px;
+    border: 4px solid #dde2ee;
+    border-top-color: #2c7be5;
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 完了画面 */
+  #doneScreen {
+    display: none;
+    position: fixed; inset: 0;
+    background: #f0fff4;
+    align-items: center; justify-content: center;
+    flex-direction: column;
+    gap: 16px; text-align: center; padding: 32px;
+  }
+  #doneScreen .check { font-size: 64px; }
+  #doneScreen h2 { font-size: 22px; color: #155724; }
+  #doneScreen p  { color: #555; }
+  .btn-again {
+    margin-top: 12px;
+    background: #2c7be5; color: white;
+    border: none; border-radius: 10px;
+    padding: 14px 32px; font-size: 16px; cursor: pointer;
+  }
+
+  .empty { text-align: center; color: #bbb; padding: 40px; font-size: 14px; }
+
+  /* エラーバナー */
+  .error-banner {
+    background: #f8d7da;
+    color: #721c24;
+    padding: 12px 16px;
+    text-align: center;
+    font-size: 13px;
+    display: none;
+  }
+</style>
+</head>
+<body>
+
+<div id="loadingScreen">
+  <div class="spinner-lg"></div>
+  <p style="color:#888">商品マスターを読み込み中…</p>
+</div>
+
+<div id="mainApp" style="display:none">
+  <div class="header">
+    <h1>棚卸しアプリ</h1>
+    <span class="count-badge" id="countedBadge">0 / 0件</span>
+  </div>
+
+  <div class="error-banner" id="errorBanner"></div>
+
+  <div style="padding: 10px 12px; background: white; border-bottom: 1px solid #eee;">
+    <button class="btn-scan-main" onclick="openScanner()">📷 バーコード連続スキャン</button>
+  </div>
+
+  <div class="toolbar">
+    <input type="search" id="searchInput" placeholder="🔍 商品名・IDで検索…" oninput="filterProducts()">
+    <div class="filter-row">
+      <select id="categoryFilter" onchange="onCategoryChange()">
+        <option value="">カテゴリ：すべて</option>
+      </select>
+      <select id="subcategoryFilter" onchange="filterProducts()">
+        <option value="">サブカテゴリ：すべて</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="total-bar" id="totalBar" style="display:none">
+    在庫金額合計: <span id="totalAmount">¥0</span>
+  </div>
+
+  <div id="productList"></div>
+
+  <div class="save-bar">
+    <input type="text" id="operatorInput" placeholder="実施者名（任意）">
+    <button class="btn-save" id="saveBtn" onclick="doSaveInventory()">保存</button>
+  </div>
+</div>
+
+<!-- スキャンモーダル -->
+<div id="scanModal">
+  <div class="scan-header">
+    📷 バーコードをカメラに向けてください
+    <small>読み取ると自動でカウントが増えます（連続スキャン対応）</small>
+  </div>
+  <div id="reader"></div>
+  <div class="scan-result-toast" id="scanToast">カメラ起動中…</div>
+  <div class="scan-bottom">
+    <span class="scan-count-badge" id="scanCountBadge">0件読取</span>
+    <button class="btn-close-scan" onclick="closeScanner()">閉じる</button>
+  </div>
+</div>
+
+<div id="doneScreen">
+  <div class="check">✅</div>
+  <h2>棚卸し完了！</h2>
+  <p id="doneMessage"></p>
+  <button class="btn-again" onclick="resetApp()">もう一度行う</button>
+</div>
+
+<script>
+  // ============================================================
+  // GAS Web App API URL（デプロイURL）
+  // ============================================================
+  const GAS_API = 'https://script.google.com/macros/s/AKfycbzLIgwl2H4ODyCo77xZXjWWUoixuQH-VHP1EMZSucLk7G3iOMQ3pqHNRaTWQgN_wvXsOQ/exec';
+
+  let allProducts = [];
+  let counts = {};
+  let barcodeMap = {};
+  let scanner = null;
+  let lastScanned = '';
+  let scanCooldown = false;
+  let scanCount = 0;
+
+  // ============================================================
+  // 初期化：GAS APIから商品マスター取得
+  // ============================================================
+  async function init() {
+    try {
+      const res = await fetch(GAS_API + '?action=getProducts');
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.message);
+      initApp(data);
+    } catch(e) {
+      document.getElementById('loadingScreen').innerHTML =
+        '<p style="color:#e53935;padding:24px">読み込みエラー: ' + e.message +
+        '<br><br><button onclick="location.reload()" style="padding:12px 24px;font-size:16px;border-radius:8px;border:none;background:#2c7be5;color:white;cursor:pointer">再読み込み</button></p>';
+    }
+  }
+  init();
+
+  function initApp(res) {
+    document.getElementById('loadingScreen').style.display = 'none';
+    document.getElementById('mainApp').style.display = 'block';
+
+    allProducts = res.products;
+    allProducts.forEach(p => {
+      counts[p.id] = 0;
+      if (p.barcode) barcodeMap[p.barcode] = p.id;
+    });
+
+    buildCategoryFilters();
+    renderProducts(allProducts);
+  }
+
+  // ============================================================
+  // カテゴリフィルタ
+  // ============================================================
+  function buildCategoryFilters() {
+    const catSel = document.getElementById('categoryFilter');
+    catSel.innerHTML = '<option value="">カテゴリ：すべて</option>';
+    const cats = [...new Set(allProducts.map(p => p.category))].sort();
+    cats.forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c; opt.textContent = c;
+      catSel.appendChild(opt);
+    });
+    updateSubcategoryFilter();
+  }
+
+  function onCategoryChange() {
+    updateSubcategoryFilter();
+    filterProducts();
+  }
+
+  function updateSubcategoryFilter() {
+    const cat = document.getElementById('categoryFilter').value;
+    const subSel = document.getElementById('subcategoryFilter');
+    subSel.innerHTML = '<option value="">サブカテゴリ：すべて</option>';
+    const filtered = cat ? allProducts.filter(p => p.category === cat) : allProducts;
+    const subs = [...new Set(filtered.map(p => p.subcategory).filter(s => s))].sort();
+    subs.forEach(s => {
+      const opt = document.createElement('option');
+      opt.value = s; opt.textContent = s;
+      subSel.appendChild(opt);
+    });
+  }
+
+  // ============================================================
+  // バーコードスキャン（ライブカメラ — iframe外なので動く）
+  // ============================================================
+  function openScanner() {
+    const modal = document.getElementById('scanModal');
+    const toast = document.getElementById('scanToast');
+    modal.classList.add('open');
+    toast.textContent = 'カメラ起動中…';
+    toast.className = 'scan-result-toast';
+    scanCount = 0;
+    document.getElementById('scanCountBadge').textContent = '0件読取';
+
+    scanner = new Html5Qrcode('reader');
+
+    scanner.start(
+      { facingMode: 'environment' },
+      {
+        fps: 15,
+        qrbox: { width: 280, height: 160 },
+        aspectRatio: 1.5,
+      },
+      onScanSuccess,
+      () => {}
+    ).then(() => {
+      toast.textContent = '待機中… バーコードをかざしてください';
+    }).catch(err => {
+      console.error('Camera error:', err);
+      toast.innerHTML = '⚠️ カメラを起動できません<br><small>' + err + '</small>';
+      toast.className = 'scan-result-toast err';
+    });
+  }
+
+  function onScanSuccess(decodedText) {
+    if (scanCooldown && decodedText === lastScanned) return;
+
+    lastScanned = decodedText;
+    scanCooldown = true;
+    setTimeout(() => { scanCooldown = false; }, 800);
+
+    scanCount++;
+    document.getElementById('scanCountBadge').textContent = scanCount + '件読取';
+
+    const productId = barcodeMap[decodedText];
+    const toast = document.getElementById('scanToast');
+
+    if (productId) {
+      change(productId, 1);
+      const product = allProducts.find(p => p.id === productId);
+      toast.textContent = '✅ ' + product.name + '（' + counts[productId] + product.unit + '）';
+      toast.className = 'scan-result-toast ok';
+
+      const el = document.getElementById('item_' + productId);
+      if (el) {
+        el.classList.add('flash');
+        setTimeout(() => el.classList.remove('flash'), 800);
+      }
+
+      if (navigator.vibrate) navigator.vibrate(80);
+      playBeep(800, 80);
+    } else {
+      toast.innerHTML = '⚠️ 未登録: <code style="font-size:12px">' + decodedText + '</code>';
+      toast.className = 'scan-result-toast err';
+      if (navigator.vibrate) navigator.vibrate([80, 50, 80]);
+      playBeep(300, 150);
+    }
+  }
+
+  function playBeep(freq, duration) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = freq;
+      gain.gain.value = 0.15;
+      osc.start();
+      osc.stop(ctx.currentTime + duration / 1000);
+    } catch(_) {}
+  }
+
+  function closeScanner() {
+    if (scanner) {
+      scanner.stop().catch(() => {});
+      scanner = null;
+    }
+    document.getElementById('scanModal').classList.remove('open');
+  }
+
+  // ============================================================
+  // 商品リスト
+  // ============================================================
+  function renderProducts(products) {
+    const list = document.getElementById('productList');
+
+    if (products.length === 0) {
+      list.innerHTML = '<div class="empty">該当する商品がありません</div>';
+      return;
+    }
+
+    const byCat = {};
+    products.forEach(p => {
+      const key = p.subcategory ? p.category + ' ＞ ' + p.subcategory : p.category;
+      if (!byCat[key]) byCat[key] = [];
+      byCat[key].push(p);
+    });
+
+    let html = '';
+    Object.keys(byCat).sort().forEach(cat => {
+      html += '<div class="category-header">' + cat + '（' + byCat[cat].length + '件）</div>';
+      byCat[cat].forEach(p => {
+        const cnt = counts[p.id] || 0;
+        const priceInfo = p.price ? '¥' + p.price.toLocaleString() : '';
+        html += '<div class="product-item ' + (cnt > 0 ? 'counted' : '') + '" id="item_' + p.id + '">' +
+          '<div class="name">' + p.name +
+            '<small>' + p.id + ' ' + priceInfo + (p.barcode ? ' 🔖' + p.barcode : '') + '</small>' +
+          '</div>' +
+          '<div class="counter">' +
+            '<button onclick="change(\'' + p.id + '\', -1)">－</button>' +
+            '<input type="number" class="num" id="num_' + p.id + '" value="' + cnt + '" min="0"' +
+              ' onchange="setCount(\'' + p.id + '\', this.value)"' +
+              ' oninput="setCount(\'' + p.id + '\', this.value)">' +
+            '<button onclick="change(\'' + p.id + '\', 1)">＋</button>' +
+          '</div>' +
+          '<span class="unit-label">' + p.unit + '</span>' +
+        '</div>';
+      });
+    });
+    list.innerHTML = html;
+    updateBadge();
+  }
+
+  function change(id, delta) {
+    const newVal = Math.max(0, (counts[id] || 0) + delta);
+    counts[id] = newVal;
+    const el = document.getElementById('num_' + id);
+    if (el) el.value = newVal;
+    updateItemStyle(id, newVal);
+    updateBadge();
+  }
+
+  function setCount(id, val) {
+    const n = Math.max(0, parseInt(val) || 0);
+    counts[id] = n;
+    updateItemStyle(id, n);
+    updateBadge();
+  }
+
+  function updateItemStyle(id, cnt) {
+    const item = document.getElementById('item_' + id);
+    if (!item) return;
+    if (cnt > 0) item.classList.add('counted');
+    else item.classList.remove('counted');
+  }
+
+  function updateBadge() {
+    const total = allProducts.length;
+    const counted = allProducts.filter(p => (counts[p.id] || 0) > 0).length;
+    document.getElementById('countedBadge').textContent = counted + ' / ' + total + '件';
+
+    let totalAmount = 0;
+    allProducts.forEach(p => {
+      totalAmount += (counts[p.id] || 0) * (p.price || 0);
+    });
+
+    const totalBar = document.getElementById('totalBar');
+    if (counted > 0) {
+      totalBar.style.display = 'block';
+      document.getElementById('totalAmount').textContent = '¥' + totalAmount.toLocaleString();
+    } else {
+      totalBar.style.display = 'none';
+    }
+  }
+
+  function filterProducts() {
+    const q = document.getElementById('searchInput').value.toLowerCase();
+    const cat = document.getElementById('categoryFilter').value;
+    const sub = document.getElementById('subcategoryFilter').value;
+    const filtered = allProducts.filter(p => {
+      const matchQ = !q || p.name.toLowerCase().includes(q) || p.id.includes(q) || p.barcode.includes(q);
+      const matchCat = !cat || p.category === cat;
+      const matchSub = !sub || p.subcategory === sub;
+      return matchQ && matchCat && matchSub;
+    });
+    renderProducts(filtered);
+  }
+
+  // ============================================================
+  // 保存（GAS APIへPOST）
+  // ============================================================
+  async function doSaveInventory() {
+    const items = allProducts
+      .filter(p => (counts[p.id] || 0) > 0)
+      .map(p => ({ id: p.id, name: p.name, category: p.category, subcategory: p.subcategory, count: counts[p.id], unit: p.unit, price: p.price }));
+
+    if (items.length === 0) { alert('数量が入力されていません'); return; }
+
+    const btn = document.getElementById('saveBtn');
+    btn.disabled = true;
+    btn.textContent = '保存中…';
+
+    try {
+      const res = await fetch(GAS_API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({
+          action: 'saveInventory',
+          payload: {
+            items,
+            operator: document.getElementById('operatorInput').value,
+            date: new Date().toISOString().substring(0, 10),
+          }
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        document.getElementById('mainApp').style.display = 'none';
+        document.getElementById('doneScreen').style.display = 'flex';
+        document.getElementById('doneMessage').textContent =
+          data.date + ' の棚卸し結果（' + data.count + '商品）を保存しました';
+      } else {
+        alert('エラー: ' + data.message);
+        btn.disabled = false; btn.textContent = '保存';
+      }
+    } catch(e) {
+      alert('通信エラー: ' + e.message);
+      btn.disabled = false; btn.textContent = '保存';
+    }
+  }
+
+  function resetApp() {
+    allProducts.forEach(p => { counts[p.id] = 0; });
+    document.getElementById('doneScreen').style.display = 'none';
+    document.getElementById('mainApp').style.display = 'block';
+    document.getElementById('searchInput').value = '';
+    document.getElementById('categoryFilter').value = '';
+    document.getElementById('operatorInput').value = '';
+    renderProducts(allProducts);
+  }
+</script>
+</body>
+</html>
