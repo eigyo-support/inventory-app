@@ -71,6 +71,11 @@ function doPost(e) {
       return ContentService.createTextOutput(JSON.stringify(result))
         .setMimeType(ContentService.MimeType.JSON);
     }
+    if (data.action === 'importCsv') {
+      const result = importProductsCsv(data.payload);
+      return ContentService.createTextOutput(JSON.stringify(result))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     return ContentService.createTextOutput(JSON.stringify({ ok: false, message: 'Unknown action' }))
       .setMimeType(ContentService.MimeType.JSON);
   } catch(err) {

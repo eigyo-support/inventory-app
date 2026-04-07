@@ -20,8 +20,5 @@
   "bugs": {
     "url": "https://github.com/eigyo-support/inventory-app/issues"
   },
-  "homepage": "https://github.com/eigyo-support/inventory-app#readme",
-  "dependencies": {
-    "googleapis": "^171.4.0"
-  }
+  "homepage": "https://github.com/eigyo-support/inventory-app#readme"
 }
