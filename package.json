@@ -1,0 +1,27 @@
+{
+  "name": "inventory-app",
+  "version": "1.0.0",
+  "description": "",
+  "main": "Code.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eigyo-support/inventory-app.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/eigyo-support/inventory-app/issues"
+  },
+  "homepage": "https://github.com/eigyo-support/inventory-app#readme",
+  "dependencies": {
+    "googleapis": "^171.4.0"
+  }
+}

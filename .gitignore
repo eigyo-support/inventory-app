@@ -1,2 +1,7 @@
 .clasp.json
 .DS_Store
+node_modules/
+.env
+.env.local
+*.key.json
+.vercel/
