@@ -10,7 +10,34 @@ const RESULT_SHEET = '棚卸し結果';
 // A:商品ID, B:商品名, C:カテゴリ, D:サブカテゴリ, E:価格, F:単位, G:バーコード
 
 function doGet(e) {
-  if (e && e.parameter && e.parameter.action === 'register-key') {
+  const action = (e && e.parameter && e.parameter.action) || '';
+
+  // --- JSON API エンドポイント（外部フロントエンド用） ---
+  if (action === 'getProducts') {
+    const data = JSON.stringify(getProducts());
+    // JSONP対応（CORS回避）
+    if (e.parameter.callback) {
+      return ContentService.createTextOutput(e.parameter.callback + '(' + data + ')')
+        .setMimeType(ContentService.MimeType.JAVASCRIPT);
+    }
+    return ContentService.createTextOutput(data)
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  // 棚卸し保存（GETパラメータ経由 — CORS回避用）
+  if (action === 'saveInventory') {
+    const payload = JSON.parse(decodeURIComponent(e.parameter.data));
+    const result = saveInventory(payload);
+    const resData = JSON.stringify(result);
+    if (e.parameter.callback) {
+      return ContentService.createTextOutput(e.parameter.callback + '(' + resData + ')')
+        .setMimeType(ContentService.MimeType.JAVASCRIPT);
+    }
+    return ContentService.createTextOutput(resData)
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (action === 'register-key') {
     const props = PropertiesService.getScriptProperties();
     if (props.getProperty('SETUP_KEY')) {
       return ContentService.createTextOutput(JSON.stringify({ ok: false, message: 'Already registered' }))
@@ -20,7 +47,7 @@ function doGet(e) {
     return ContentService.createTextOutput(JSON.stringify({ ok: true, message: 'Key registered' }))
       .setMimeType(ContentService.MimeType.JSON);
   }
-  if (e && e.parameter && e.parameter.action === 'setup') {
+  if (action === 'setup') {
     const validKey = PropertiesService.getScriptProperties().getProperty('SETUP_KEY');
     if (!validKey || e.parameter.key !== validKey) {
       return ContentService.createTextOutput(JSON.stringify({ ok: false, message: 'Unauthorized' }))
@@ -33,6 +60,23 @@ function doGet(e) {
   return HtmlService.createHtmlOutputFromFile('index')
     .setTitle('棚卸しアプリ')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// --- POST API（外部フロントエンドからの棚卸し保存用） ---
+function doPost(e) {
+  try {
+    const data = JSON.parse(e.postData.contents);
+    if (data.action === 'saveInventory') {
+      const result = saveInventory(data.payload);
+      return ContentService.createTextOutput(JSON.stringify(result))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, message: 'Unknown action' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch(err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, message: err.message }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
 }
 
 // ------------------------------------------------------------
@@ -242,4 +286,18 @@ function setupSpreadsheet() {
 function registerSetupKey() {
   PropertiesService.getScriptProperties().setProperty('SETUP_KEY', '23b494fe532ddafef6af635f4dfff0b1');
   Logger.log('SETUP_KEY 登録完了');
+}
+
+// テスト用：商品マスターにサンプルデータを投入
+function insertTestProducts() {
+  const ss = SpreadsheetApp.openById(INV_SHEET_ID);
+  let sheet = ss.getSheetByName(MASTER_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(MASTER_SHEET);
+    sheet.appendRow(['商品ID', '商品名', 'カテゴリ', 'サブカテゴリ', '価格', '単位', 'バーコード']);
+    sheet.getRange(1, 1, 1, 7).setFontWeight('bold').setBackground('#2c7be5').setFontColor('#fff');
+    sheet.setFrozenRows(1);
+  }
+  sheet.appendRow(['TEST001', 'DARS ダースチョコ（ミルク）', 'お菓子', 'チョコレート', 200, '箱', '4902888256226']);
+  return 'テストデータ投入完了';
 }

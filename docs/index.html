@@ -356,7 +356,7 @@
   // ============================================================
   // GAS Web App API URL（デプロイURL）
   // ============================================================
-  const GAS_API = 'https://script.google.com/macros/s/AKfycbzLIgwl2H4ODyCo77xZXjWWUoixuQH-VHP1EMZSucLk7G3iOMQ3pqHNRaTWQgN_wvXsOQ/exec';
+  const GAS_API = 'https://script.google.com/macros/s/AKfycbzzHvy-Qx2QL8sJ_j64qeeeM2-DTgEG0yxOLgx0S8N0K7j02464x2d2KcIAizmuUPBEUw/exec';
 
   let allProducts = [];
   let counts = {};
@@ -367,12 +367,43 @@
   let scanCount = 0;
 
   // ============================================================
+  // JSONP ユーティリティ（CORS回避）
+  // ============================================================
+  function jsonp(url) {
+    return new Promise((resolve, reject) => {
+      const cbName = '_jsonp_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+      const timeout = setTimeout(() => {
+        cleanup();
+        reject(new Error('タイムアウト（15秒）'));
+      }, 15000);
+
+      function cleanup() {
+        clearTimeout(timeout);
+        delete window[cbName];
+        if (script.parentNode) script.parentNode.removeChild(script);
+      }
+
+      window[cbName] = function(data) {
+        cleanup();
+        resolve(data);
+      };
+
+      const script = document.createElement('script');
+      script.src = url + (url.includes('?') ? '&' : '?') + 'callback=' + cbName;
+      script.onerror = function() {
+        cleanup();
+        reject(new Error('通信エラー'));
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  // ============================================================
   // 初期化：GAS APIから商品マスター取得
   // ============================================================
   async function init() {
     try {
-      const res = await fetch(GAS_API + '?action=getProducts');
-      const data = await res.json();
+      const data = await jsonp(GAS_API + '?action=getProducts');
       if (!data.ok) throw new Error(data.message);
       initApp(data);
     } catch(e) {
@@ -632,19 +663,13 @@
     btn.textContent = '保存中…';
 
     try {
-      const res = await fetch(GAS_API, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({
-          action: 'saveInventory',
-          payload: {
-            items,
-            operator: document.getElementById('operatorInput').value,
-            date: new Date().toISOString().substring(0, 10),
-          }
-        }),
-      });
-      const data = await res.json();
+      const payload = {
+        items,
+        operator: document.getElementById('operatorInput').value,
+        date: new Date().toISOString().substring(0, 10),
+      };
+      const encodedData = encodeURIComponent(JSON.stringify(payload));
+      const data = await jsonp(GAS_API + '?action=saveInventory&data=' + encodedData);
       if (data.ok) {
         document.getElementById('mainApp').style.display = 'none';
         document.getElementById('doneScreen').style.display = 'flex';
