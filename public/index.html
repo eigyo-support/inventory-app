@@ -232,9 +232,11 @@
 
   .scan-bottom {
     display: flex;
-    gap: 12px;
+    gap: 10px;
     margin-top: 12px;
     align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
   }
   .scan-count-badge {
     background: #28a745;
@@ -244,6 +246,18 @@
     font-size: 15px;
     font-weight: bold;
   }
+  .btn-torch {
+    background: rgba(255,255,255,.15);
+    border: 2px solid rgba(255,255,255,.4);
+    border-radius: 12px;
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: bold;
+    cursor: pointer;
+    color: white;
+    transition: all .2s;
+  }
+  .btn-torch.on { background: rgba(255,193,7,.3); border-color: #FFC107; color: #FFC107; }
   .btn-close-scan {
     background: white;
     border: none;
@@ -389,6 +403,7 @@
   <div class="scan-result-toast" id="scanToast">カメラ起動中…</div>
   <div class="scan-bottom">
     <span class="scan-count-badge" id="scanCountBadge">0件読取</span>
+    <button class="btn-torch" id="torchBtn" onclick="toggleTorch()" style="display:none;">🔦 ライト</button>
     <button class="btn-close-scan" onclick="closeScanner()">閉じる</button>
   </div>
 </div>
@@ -560,8 +575,22 @@
   }
 
   // ============================================================
-  // バーコードスキャン（ライブカメラ）
+  // バーコードスキャン（ライブカメラ — 精度最適化版）
   // ============================================================
+  let torchOn = false;
+
+  // 対応バーコード形式を限定（処理速度向上）
+  const BARCODE_FORMATS = [
+    Html5QrcodeSupportedFormats.EAN_13,
+    Html5QrcodeSupportedFormats.EAN_8,
+    Html5QrcodeSupportedFormats.CODE_128,
+    Html5QrcodeSupportedFormats.CODE_39,
+    Html5QrcodeSupportedFormats.UPC_A,
+    Html5QrcodeSupportedFormats.UPC_E,
+    Html5QrcodeSupportedFormats.ITF,
+    Html5QrcodeSupportedFormats.CODABAR,
+  ];
+
   function openScanner() {
     const modal = document.getElementById('scanModal');
     const toast = document.getElementById('scanToast');
@@ -569,17 +598,51 @@
     toast.textContent = 'カメラ起動中…';
     toast.className = 'scan-result-toast';
     scanCount = 0;
+    torchOn = false;
     document.getElementById('scanCountBadge').textContent = '0件読取';
+    document.getElementById('torchBtn').style.display = 'none';
+    document.getElementById('torchBtn').classList.remove('on');
+    document.getElementById('torchBtn').textContent = '🔦 ライト';
 
-    scanner = new Html5Qrcode('reader');
+    scanner = new Html5Qrcode('reader', {
+      formatsToSupport: BARCODE_FORMATS,
+      experimentalFeatures: {
+        useBarCodeDetectorIfSupported: true  // Chrome/Android: ネイティブAPI使用で高速化
+      },
+      verbose: false,
+    });
+
+    // HD解像度 + 連続オートフォーカス指定
+    const videoConstraints = {
+      facingMode: { ideal: 'environment' },
+      width: { min: 640, ideal: 1920 },
+      height: { min: 480, ideal: 1080 },
+      focusMode: { ideal: 'continuous' },
+    };
 
     scanner.start(
-      { facingMode: 'environment' },
-      { fps: 15, qrbox: { width: 280, height: 160 }, aspectRatio: 1.5 },
+      videoConstraints,
+      {
+        fps: 20,
+        qrbox: { width: 320, height: 180 },
+        aspectRatio: 1.7778,
+        disableFlip: true,  // 背面カメラのみなのでミラー不要
+      },
       onScanSuccess,
       () => {}
     ).then(() => {
       toast.textContent = '待機中… バーコードをかざしてください';
+
+      // トーチ（ライト）対応チェック
+      try {
+        const videoElem = document.querySelector('#reader video');
+        if (videoElem && videoElem.srcObject) {
+          const track = videoElem.srcObject.getVideoTracks()[0];
+          if (track && track.getCapabilities && track.getCapabilities().torch) {
+            document.getElementById('torchBtn').style.display = 'inline-block';
+          }
+        }
+      } catch(e) {}
     }).catch(err => {
       console.error('Camera error:', err);
       toast.innerHTML = '⚠️ カメラを起動できません<br><small>' + err + '</small>';
@@ -588,11 +651,12 @@
   }
 
   function onScanSuccess(decodedText) {
+    // 同一バーコードの連続読み取り防止（1.2秒クールダウン）
     if (scanCooldown && decodedText === lastScanned) return;
 
     lastScanned = decodedText;
     scanCooldown = true;
-    setTimeout(() => { scanCooldown = false; }, 800);
+    setTimeout(() => { scanCooldown = false; }, 1200);
 
     scanCount++;
     document.getElementById('scanCountBadge').textContent = scanCount + '件読取';
@@ -609,13 +673,14 @@
       const el = document.getElementById('item_' + productId);
       if (el) {
         el.classList.add('flash');
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         setTimeout(() => el.classList.remove('flash'), 800);
       }
 
       if (navigator.vibrate) navigator.vibrate(80);
-      playBeep(800, 80);
+      playBeep(880, 80);
     } else {
-      toast.innerHTML = '⚠️ 未登録: <code style="font-size:12px">' + decodedText + '</code>';
+      toast.innerHTML = '⚠️ 未登録: <code style="font-size:12px">' + escHtml(decodedText) + '</code>';
       toast.className = 'scan-result-toast err';
       if (navigator.vibrate) navigator.vibrate([80, 50, 80]);
       playBeep(300, 150);
@@ -636,11 +701,25 @@
     } catch(_) {}
   }
 
+  function toggleTorch() {
+    try {
+      const videoElem = document.querySelector('#reader video');
+      if (!videoElem || !videoElem.srcObject) return;
+      const track = videoElem.srcObject.getVideoTracks()[0];
+      torchOn = !torchOn;
+      track.applyConstraints({ advanced: [{ torch: torchOn }] });
+      const btn = document.getElementById('torchBtn');
+      btn.classList.toggle('on', torchOn);
+      btn.textContent = torchOn ? '🔦 OFF' : '🔦 ライト';
+    } catch(e) { console.warn('Torch error:', e); }
+  }
+
   function closeScanner() {
     if (scanner) {
       scanner.stop().catch(() => {});
       scanner = null;
     }
+    torchOn = false;
     document.getElementById('scanModal').classList.remove('open');
   }
 
